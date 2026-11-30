@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R+RBI per PA vs. wOBA</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script src="data.js"></script>
+<style>
+  :root { --brown: #825a3f; --green: #50ae26; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font-family: "Lato", sans-serif; color: #222; background: #fff; }
+  .wrap { max-width: 1000px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 22px; font-weight: 700; color: var(--brown); }
+  .subtitle { margin: 0 0 12px; font-size: 14px; color: #666; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .filters label {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;
+    border: 1px solid #ccc; border-radius: 4px; font-size: 14px; cursor: pointer; user-select: none;
+  }
+  .filters label:has(input:checked) { border-color: var(--brown); background: #f6f0eb; }
+  .filters input { accent-color: var(--brown); margin: 0; }
+  .count { color: #888; }
+  #chart { width: 100%; height: 560px; }
+  .caption { margin-top: 4px; font-size: 12px; color: #888; text-align: right; }
+  @media (max-width: 600px) { #chart { height: 440px; } h1 { font-size: 18px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="title"></h1>
+  <p class="subtitle" id="subtitle"></p>
+  <div class="filters" id="filters"></div>
+  <div id="chart"></div>
+  <div class="caption">Source: FanGraphs</div>
+</div>
+
+<script>
+(function () {
+  const D = RRBI_DATA;
+  const m = D.meta;
+  const fmtWoba = v => v.toFixed(3).replace(/^0/, "");
+  const fmtPct  = v => (v * 100).toFixed(1) + "%";
+  const fmtPts  = v => (v >= 0 ? "+" : "") + (v * 100).toFixed(1);
+
+  document.getElementById("title").textContent =
+    `R+RBI per PA vs. wOBA, Top-${m.top_n_teams} Offenses, ${m.season}`;
+  document.getElementById("subtitle").textContent =
+    `Qualified hitters with above-average wOBA; shaded = ${Math.round(m.band_level * 100)}% ${m.band_type} band; ` +
+    `dashed line = league-average wOBA (${fmtWoba(m.lg_woba)}); r = ${m.r.toFixed(2)} (n = ${m.n})`;
+
+  // Filter groups: one point trace per group so toggling is just visibility
+  const groups = [
+    { key: "Underperformer", label: "Below band" },
+    { key: "Within Band",    label: "Within band" },
+    { key: "Overperformer",  label: "Above band" }
+  ];
+
+  const pointTrace = g => {
+    const p = D.players.filter(d => d.status === g.key);
+    return {
+      type: "scatter", mode: "markers", name: g.label,
+      x: p.map(d => d.woba), y: p.map(d => d.rrbi_pct),
+      customdata: p.map(d => [
+        d.name, d.team, d.pa, d.r, d.rbi, d.r + d.rbi,
+        fmtPct(d.rrbi_pct), fmtPct(d.exp_pct), fmtPts(d.gap), fmtWoba(d.woba)
+      ]),
+      marker: { color: "#825a3f", size: 10, opacity: 0.85, line: { color: "#fff", width: 1 } },
+      hovertemplate:
+        "<b>%{customdata[0]}</b> (%{customdata[1]})<br>" +
+        "wOBA: %{customdata[9]}<br>" +
+        "R+RBI%: %{customdata[6]} (Exp %{customdata[7]})<br>" +
+        "Gap: %{customdata[8]} pts<br>" +
+        "PA: %{customdata[2]} | R: %{customdata[3]} | RBI: %{customdata[4]} | R+RBI: %{customdata[5]}" +
+        "<extra></extra>"
+    };
+  };
+
+  const bandX = D.band.map(d => d.woba);
+  const traces = [
+    // Band: lower edge, then upper edge filled down to it
+    { type: "scatter", mode: "lines", x: bandX, y: D.band.map(d => d.lwr),
+      line: { width: 0 }, hoverinfo: "skip", showlegend: false },
+    { type: "scatter", mode: "lines", x: bandX, y: D.band.map(d => d.upr),
+      fill: "tonexty", fillcolor: "rgba(204,204,204,0.6)", line: { width: 0 }, hoverinfo: "skip", showlegend: false },
+    // Trend line
+    { type: "scatter", mode: "lines", x: bandX, y: D.band.map(d => d.fit),
+      line: { color: "#50ae26", width: 2.5 }, hoverinfo: "skip", showlegend: false },
+    ...groups.map(pointTrace)
+  ];
+  const firstPointTrace = 3;
+
+  // Fixed axis ranges so toggling groups doesn't rescale the plot
+  const allY = D.players.map(d => d.rrbi_pct).concat(D.band.map(d => d.lwr), D.band.map(d => d.upr));
+  const yPad = (Math.max(...allY) - Math.min(...allY)) * 0.05;
+  const allX = D.players.map(d => d.woba).concat([m.lg_woba]);
+  const xPad = (Math.max(...allX) - Math.min(...allX)) * 0.04;
+
+  const layout = {
+    font: { family: "Lato, sans-serif", size: 13, color: "#222" },
+    margin: { l: 60, r: 20, t: 10, b: 50 },
+    showlegend: false,
+    hovermode: "closest",
+    hoverlabel: { bgcolor: "#fff", bordercolor: "#825a3f", font: { family: "Lato, sans-serif", size: 13 } },
+    xaxis: {
+      title: { text: "wOBA" }, tickformat: ".3f",
+      range: [Math.min(...allX) - xPad, Math.max(...allX) + xPad],
+      gridcolor: "#cccccc", zeroline: false,
+      minor: { showgrid: true, gridcolor: "#e5e5e5" }
+    },
+    yaxis: {
+      title: { text: "R+RBI per PA" }, tickformat: ".0%",
+      range: [Math.min(...allY) - yPad, Math.max(...allY) + yPad],
+      gridcolor: "#cccccc", zeroline: false,
+      minor: { showgrid: true, gridcolor: "#e5e5e5" }
+    },
+    shapes: [{
+      type: "line", xref: "x", yref: "paper", x0: m.lg_woba, x1: m.lg_woba, y0: 0, y1: 1,
+      line: { color: "#7f7f7f", width: 1.5, dash: "dash" }
+    }],
+    plot_bgcolor: "#fff", paper_bgcolor: "#fff"
+  };
+
+  const config = { responsive: true, displaylogo: false,
+    modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d", "toggleSpikelines"] };
+
+  Plotly.newPlot("chart", traces, layout, config).then(() => {
+    // Strip the leading 0 from wOBA tick labels (.300 not 0.300)
+    const fixTicks = () => document.querySelectorAll("#chart .xtick text").forEach(t => {
+      t.textContent = t.textContent.replace(/^0\./, ".");
+    });
+    fixTicks();
+    document.getElementById("chart").on("plotly_afterplot", fixTicks);
+  });
+
+  // Filter toggles
+  const box = document.getElementById("filters");
+  groups.forEach((g, i) => {
+    const n = D.players.filter(d => d.status === g.key).length;
+    const lab = document.createElement("label");
+    lab.innerHTML = `<input type="checkbox" checked> ${g.label} <span class="count">(${n})</span>`;
+    lab.querySelector("input").addEventListener("change", e => {
+      Plotly.restyle("chart", { visible: e.target.checked ? true : false }, [firstPointTrace + i]);
+    });
+    box.appendChild(lab);
+  });
+})();
+</script>
+</body>
+</html>
